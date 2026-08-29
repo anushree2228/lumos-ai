@@ -1,0 +1,94 @@
+version: '3.8'
+
+services:
+  # 1. PostgreSQL with PostGIS and pgvector
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: mpia-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: investigation_user
+      POSTGRES_PASSWORD: investigation_secure_password
+      POSTGRES_DB: investigation_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U investigation_user -d investigation_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Redis Cache & Job Broker
+  redis:
+    image: redis:7-alpine
+    container_name: mpia-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  # 3. MinIO S3-Compatible Object Store for Immutable Evidence Files
+  minio:
+    image: minio/minio:latest
+    container_name: mpia-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_secure_password_2026
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  # 4. Backend Service (FastAPI + PyTorch GPU/CPU)
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: mpia-backend
+    restart: unless-stopped
+    environment:
+      - REAL_DATA_ONLY=true
+      - ALLOW_SYNTHETIC_DATA=false
+      - ALLOW_DEMO_SEEDING=false
+      - DATABASE_URL=postgresql+asyncpg://investigation_user:investigation_secure_password@postgres:5432/investigation_db
+      - SYNC_DATABASE_URL=postgresql://investigation_user:investigation_secure_password@postgres:5432/investigation_db
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=mpia-investigation-secure-key-2026-auth-jwt-secret
+      - ENABLE_FACE_VERIFICATION=false
+      - DATA_RETENTION_DAYS=90
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # 5. Frontend Dashboard (Next.js)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: mpia-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  minio_data:
