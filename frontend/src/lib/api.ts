@@ -1,6 +1,6 @@
 /** API Client for Real-Data Missing Person Investigation Agent */
 
-const API_BASE = "/api";
+const API_BASE = "https://lumos-ai-backend.onrender.com/api";
 
 export interface Case {
   case_id: string;
